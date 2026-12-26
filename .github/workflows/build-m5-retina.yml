@@ -1,0 +1,88 @@
+name: build-m5-retina
+on:
+  workflow_dispatch:
+  push:
+    branches: ['m5-retina']
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 27
+        run: |
+          if [ -d /Applications/Xcode_27.1.app ]; then
+            sudo xcode-select -s /Applications/Xcode_27.1.app
+          elif [ -d /Applications/Xcode.app ]; then
+            sudo xcode-select -s /Applications/Xcode.app
+          fi
+          xcodebuild -version
+
+      - name: Install xcodegen & Rust targets
+        run: |
+          brew install xcodegen
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install stable --profile minimal
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim aarch64-apple-darwin
+
+      - name: Clone & patch crate v0.2.0 (SM3 trap + FP16)
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          git clone --depth 1 --branch v0.2.0 https://github.com/oneamendez/crate.git "$RUNNER_TEMP/crate"
+          cd "$RUNNER_TEMP/crate"
+          python3 - <<'PYEOF'
+          # Patch 1: PR oneamendez/crate#5 - trap 0xce crypto encoding space (SM3/SM4/SHA512/SHA3)
+          p = "crates/crate-jit/src/decode.rs"
+          s = open(p, "r", encoding="utf-8").read()
+          old = "        // Data processing -- SIMD and floating point.\n        0b0111 | 0b1111 => Op::Copy,"
+          new = (
+              "        // Trap unsupported 0xce crypto encodings (SM3/SM4/SHA-512/SHA-3) in guest.\n"
+              "        0b0111 if word >> 24 == 0xce => Op::Undefined,\n"
+              "        // Data processing -- SIMD and floating point.\n"
+              "        0b0111 | 0b1111 => Op::Copy,"
+          )
+          assert old in s, "decode.rs target not found"
+          open(p, "w", encoding="utf-8").write(s.replace(old, new, 1))
+
+          # Patch 2: Advertise FP16 (FPHP + ASIMDHP) in ID_AA64PFR0_EL1 (natively copied to Apple Silicon)
+          p2 = "crates/crate-jit/src/backend.rs"
+          s2 = open(p2, "r", encoding="utf-8").read()
+          old2 = "const ID_AA64PFR0: u64 = 0x0000_0000_0000_0011;"
+          new2 = "const ID_AA64PFR0: u64 = 0x0000_0000_0011_0011;"
+          assert old2 in s2, "backend.rs target not found"
+          open(p2, "w", encoding="utf-8").write(s2.replace(old2, new2, 1))
+          PYEOF
+          git diff
+          cargo test -p crate-jit
+
+      - name: Build patched Crate.xcframework & fetch Frameworks/StikJIT
+        run: |
+          export PATH="$HOME/.cargo/bin:$PATH"
+          Scripts/fetch-frameworks.sh
+          Scripts/fetch-stikjit.sh
+          CRATE_DIR="$RUNNER_TEMP/crate" Scripts/build-crate.sh
+
+      - name: Build unsigned IPA
+        run: |
+          Scripts/build-ipa.sh "$RUNNER_TEMP/out/crate-m5-retina-unsigned.ipa"
+          cd "$RUNNER_TEMP/out"
+          shasum -a 256 crate-m5-retina-unsigned.ipa | tee crate-m5-retina-unsigned.ipa.sha256
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: crate-m5-retina-unsigned
+          path: |
+            ${{ runner.temp }}/out/crate-m5-retina-unsigned.ipa
+            ${{ runner.temp }}/out/crate-m5-retina-unsigned.ipa.sha256

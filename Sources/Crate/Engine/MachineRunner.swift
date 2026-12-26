@@ -216,7 +216,7 @@ final class MachineRunner {
         /// for at every start: offered, it would win over the screen's size.
         static func modes(preferring display: String) -> [crate_display_mode] {
             let numbers = display.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
-            var sizes = [(1280, 800), (1024, 768), (1920, 1200)]
+            var sizes = [(2420, 1668), (2416, 1664), (1920, 1200), (1408, 968), (1280, 800), (1024, 768)]
             if numbers.count == 2 {
                 let preferred = (numbers[0], numbers[1])
                 sizes.removeAll { $0 == preferred }

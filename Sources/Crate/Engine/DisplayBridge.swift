@@ -101,22 +101,25 @@ final class DisplayBridge: @unchecked Sendable {
     /// like a laptop, the desktop above the fold): it gets that shape, and
     /// nothing is remembered, so unfolding brings back the desktop it had.
     @MainActor
-    func fit(_ points: CGSize, window: CGSize?) {
+    func fit(_ points: CGSize, window: CGSize?, displayScale: CGFloat = 1) {
+        let pixelSize = CGSize(width: points.width * displayScale, height: points.height * displayScale)
         let mode: crate_display_mode
         if let window {
-            let key = "display.landscape.\(Int(max(window.width, window.height)))x\(Int(min(window.width, window.height)))"
-            if points.width >= points.height {
-                guard let fitted = Self.mode(fitting: points) else { return }
+            let winW = Int(max(window.width * displayScale, window.height * displayScale))
+            let winH = Int(min(window.width * displayScale, window.height * displayScale))
+            let key = "display.retina.landscape.\(winW)x\(winH)"
+            if pixelSize.width >= pixelSize.height {
+                guard let fitted = Self.mode(forPixels: pixelSize) else { return }
                 UserDefaults.standard.set([Int(fitted.width), Int(fitted.height)], forKey: key)
                 mode = fitted
             } else if let saved = UserDefaults.standard.array(forKey: key) as? [Int], saved.count == 2 {
                 mode = crate_display_mode(width: UInt32(saved[0]), height: UInt32(saved[1]))
             } else {
-                guard let swapped = Self.mode(fitting: points) else { return }
+                guard let swapped = Self.mode(forPixels: pixelSize) else { return }
                 mode = swapped
             }
         } else {
-            guard let fitted = Self.mode(fitting: points) else { return }
+            guard let fitted = Self.mode(forPixels: pixelSize) else { return }
             mode = fitted
         }
         // Rotating or folding lays the view out more than once on the way:

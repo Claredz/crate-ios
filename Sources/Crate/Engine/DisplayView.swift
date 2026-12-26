@@ -261,10 +261,15 @@ struct DisplayView: UIViewRepresentable {
         /// The guest's desktop takes the shape of where the picture goes: the
         /// view, or above the fold, which is its own shape and not remembered.
         private func fit() {
+            let scale = max(1, window?.windowScene?.screen.nativeScale ?? traitCollection.displayScale)
             if let openRegion {
-                bridge.fit(openRegion.intersection(bounds).size, window: nil)
+                bridge.fit(openRegion.intersection(bounds).size, window: nil, displayScale: scale)
+            } else if let screen = window?.windowScene?.screen,
+                      abs(bounds.width - screen.bounds.width) < 4,
+                      abs(bounds.height - screen.bounds.height) < 4 {
+                bridge.fit(screen.nativeBounds.size, window: screen.nativeBounds.size, displayScale: 1)
             } else {
-                bridge.fit(bounds.size, window: window?.bounds.size ?? bounds.size)
+                bridge.fit(bounds.size, window: window?.bounds.size ?? bounds.size, displayScale: scale)
             }
         }
 
